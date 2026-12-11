@@ -172,6 +172,8 @@ const OWN=/депозит|своего сч|свои сч|своих сч/i;
 let S={acc:[...new Set(DEF.map(r=>r.a))].map(n=>({n,o:0})),tx:[],set:[]};
 let cfg={url:"",key:""},q=[],tab="home",items=[],i=0,cur={s:"top"},msg="",draft="",st="",stT=0,busy=false,again=false,lastPull=0;
 let whoList=[],pre="",accSel=null,homePanel=null,detOpen=false,addSign=-1,retHome=false,debtOpen=null,debtMode="repay",ppl=[];
+/* rs: переразбор прошлого разбора {ids: операции, которые заменятся, linked: ручные записи долгов, связанные в нём} */
+let rs=null;
 
 const $=s=>document.querySelector(s);
 const top0=()=>scrollTo(0,0);
@@ -216,7 +218,11 @@ function load(){
   try{const x=JSON.parse(localStorage.getItem("led2")||"null");if(x&&x.acc)S=x}catch(e){}
   try{const c=JSON.parse(localStorage.getItem("cfg2")||"null");if(c)cfg=c}catch(e){}
   try{q=JSON.parse(localStorage.getItem("q2")||"[]")}catch(e){}
+  try{const s=JSON.parse(localStorage.getItem("sess2")||"null");
+    if(s&&Array.isArray(s.items)&&s.items.length&&s.i<s.items.length){items=s.items;i=s.i;cur=s.cur||{s:"top"};retHome=!!s.retHome;pre=s.pre||"";rs=s.rs||null}}catch(e){}
 }
+/* незаконченный разбор хранится на телефоне, чтобы продолжить после закрытия приложения */
+function saveSess(){try{if(items.length&&i<items.length)localStorage.setItem("sess2",JSON.stringify({items,i,cur,retHome,pre,rs}));else localStorage.removeItem("sess2")}catch(e){}}
 function persist(){try{localStorage.setItem("led2",JSON.stringify(S));localStorage.setItem("q2",JSON.stringify(q))}catch(e){}}
 function prune(){const C=CORE_(),n=S.acc.length;S.acc=S.acc.filter(a=>C.includes(a.n)||a.o||S.tx.some(t=>t.acc===a.n&&real_(t)));return S.acc.length!==n}
 function ensureCore(){let ch=false;CORE_().forEach(n=>{if(!S.acc.some(a=>a.n===n)){S.acc.push({n,o:0});ch=true}});return ch}
@@ -294,6 +300,7 @@ function dotTap(){if(!cfg.url||(st&&st!=="ok"))go("set");else sync(true)}
 const TABS=[["home","Счета","home"],["sort","Разбор","sort"],["an","Анализ","an"],["debt","Қарыз","debt"],["set","Ещё","set"]];
 function go(t){if(t!==tab)msg="";tab=t;accSel=null;homePanel=null;debtOpen=null;render();top0()}
 function render(){
+  saveSess();
   $("#nav").innerHTML=`<div>${TABS.map(([k,l,c])=>`<button class="${tab===k?"on":""}" onclick="go('${k}')">${IC[c]}<span>${l}</span></button>`).join("")}</div>`;
   const title={home:accSel!==null&&S.acc[accSel]?S.acc[accSel].n:"Мои счета",sort:"Разбор",an:"Анализ",debt:"Қарыз дәптер",set:"Настройки"}[tab];
   $("#hd").innerHTML=`<h1>${esc(title)}</h1><span style="display:flex;gap:8px;flex:none">${tab==="home"?`<button class="dot" onclick="toggleHide()" aria-label="${hide?"Показать суммы":"Скрыть суммы"}">${hide?IC.eyeoff:IC.eye}</button>`:""}<button class="dot" id="sdot" onclick="dotTap()"></button></span>`;
@@ -331,6 +338,7 @@ function vHome(){
   const tot=S.acc.reduce((s,a)=>s+bal(a),0);
   const list=S.tx.filter(t=>t.d===day&&real_(t)),dn=list.filter(t=>t.k!=="tr"&&t.k!=="adj"&&t.acc).reduce((s,t)=>s+t.a,0);
   return `${msg?`<div class="note">${esc(msg)}</div>`:""}
+  ${items.length&&i<items.length?`<button class="sug" style="margin:0 0 12px" onclick="go('sort')">${IC.sort}<span><b>${rs?"Продолжить переразбор":"Продолжить разбор"}</b><br><span class="mut">разобрано ${i} из ${items.length}</span></span></button>`:""}
   <div class="tiles">${ordered().map(tile).join("")}</div>
   <div class="qa">
     <button onclick="go('sort')">${IC.doc}<span>Выписка</span></button>
@@ -464,10 +472,14 @@ function splitOp(raw){
   if(/^(Покупка|Пополнение|Снятие|Разное)$/.test(op))n=op+(name?" "+name:"");
   return{n:n||op};
 }
+/* сумма: «6000», «6 000», «1 500,50». Пробел внутри суммы допустим только перед группой из трёх цифр,
+   иначе «-3000 7 Days Market» читалось как 30 007 */
+const AMT="(\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
+const LINE=new RegExp("^([+\\-−–]?)\\s*"+AMT+"\\s*(?:(?:₸|KZT|тг\\.?)(?=\\s))?\\s+(.+)$","i");
 function parse(t){
   return t.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{
     let d=null;const dm=l.match(/^(\d{4}-\d{2}-\d{2})\s+(.*)$/);if(dm){d=dm[1];l=dm[2]}
-    const m=l.match(/^([+\-−–]?)\s*(\d[\d\s.,]*)\s+(.+)$/);
+    const m=l.match(LINE);
     if(!m)return null;
     const n=num(m[2]);
     if(isNaN(n))return null;
@@ -475,18 +487,20 @@ function parse(t){
     return{d,a:(m[1]===""||m[1]==="+")?n:-n,n:o.n,raw};
   }).filter(Boolean);
 }
-function debtors(){
+/* при переразборе старые записи разбора не учитываются, а связанные ручные записи долгов снова доступны */
+const pool=()=>rs?S.tx.filter(t=>!rs.ids.includes(t.id)).concat(rs.linked||[]):S.tx;
+function debtors(L=S.tx){
   const P={};
-  S.tx.filter(t=>t.k==="lend"||t.k==="repay").forEach(t=>{const k=norm(t.p||t.n);(P[k]=P[k]||{key:k,n:t.p||t.n,o:[]}).o.push(t)});
+  L.filter(t=>t.k==="lend"||t.k==="repay").forEach(t=>{const k=norm(t.p||t.n);(P[k]=P[k]||{key:k,n:t.p||t.n,o:[]}).o.push(t)});
   return Object.values(P).map(p=>({...p,owed:-p.o.reduce((s,t)=>s+t.a,0)}));
 }
 function findMan(person,a){
   const k=norm(person),used=new Set(items.map(x=>x.link).filter(Boolean));
-  return S.tx.find(t=>t.k==="repay"&&!t.acc&&t.a===a&&!used.has(t.id)&&sameP(norm(t.p||t.n),k));
+  return pool().find(t=>t.k==="repay"&&!t.acc&&t.a===a&&!used.has(t.id)&&sameP(norm(t.p||t.n),k));
 }
 function sugFor(it){
   if(it.a<=0)return null;
-  const k=norm(it.n),p=debtors().find(d=>sameP(d.key,k));
+  const k=norm(it.n),p=debtors(pool()).find(d=>sameP(d.key,k));
   if(!p)return null;
   const man=findMan(p.n,it.a);
   if(man)return{p,man};
@@ -502,7 +516,7 @@ function vSort(){
       <div class="grid">${cs.map((r,x)=>`<button onclick="pickCat(${x})">${esc(r.c)}${!neg&&isM?"<small>вернули часть</small>":multi&&r.a!==r.c?`<small>счёт ${esc(r.a)}</small>`:""}</button>`).join("")}${!neg?`<button onclick="pickInc()">${INC}<small>зарплата, подарок и т.п.</small></button>`:""}</div>`;
     }
     else if(cur.s==="who"){
-      const ds=debtors().filter(d=>neg||d.owed>0).sort((a,b)=>b.owed-a.owed);whoList=ds;
+      const ds=debtors(pool()).filter(d=>neg||d.owed>0).sort((a,b)=>b.owed-a.owed);whoList=ds;
       b=`<div class="q">${neg?"Кому дали в долг?":"Кто вернул долг?"}</div>
       ${ds.length?`<div class="grid">${ds.map((d,x)=>`<button onclick="pickWhoX(${x})">${esc(d.n)}${d.owed>0?`<small>должен ${fmt(d.owed)} ₸</small>`:""}</button>`).join("")}</div><div class="mut" style="margin-top:12px">${neg?"Или новый человек":"Нет в списке? Впишите имя"}</div>`:""}
       <div class="sm"><input id="who" value="${ds.length?"":esc(it.n)}" placeholder="Имя"><button class="p" style="width:auto;flex:0 0 auto;margin:0" onclick="pickWho()">Готово</button></div>`;
@@ -514,10 +528,12 @@ function vSort(){
       ${others.length?`<div class="grid">${others.map(a=>`<button onclick="pickOther(${S.acc.indexOf(a)})">${esc(a.n)}</button>`).join("")}</div>`:""}
       <button class="ghost" onclick="pickDebt()">${IC.debt}${neg?"Дал в долг":"Вернули долг · выбрать кто"}</button>`;
     }
-    return `<div class="card sc"><div class="top"><span>${dlabel(it.d)}</span><span>${i+1} из ${items.length}</span></div><div class="bar"><i style="width:${i/items.length*100}%"></i></div>
+    return `${rs?`<div class="note">Переразбор: старые записи этого разбора заменятся новыми, когда дойдёте до конца</div>`:""}<div class="card sc"><div class="top"><span>${dlabel(it.d)}</span><span>${i+1} из ${items.length}</span></div><div class="bar"><i style="width:${i/items.length*100}%"></i></div>
     <div class="amt ${cls(it.a)}">${sg(it.a)}</div><div class="who">${esc(it.n)}</div>${OWN.test(it.n)?`<div class="mut">Перевод со своего счёта (депозит). Не нужен — нажмите «Пропустить»</div>`:""}${b}
     <div class="nav2"><button onclick="back()" ${i||cur.s!=="top"?"":"disabled"}>← Назад</button><button onclick="skip()">Пропустить</button></div>
-    ${items.length>1&&!retHome?`<button class="link" onclick="stopEarly()">Сохранить разобранное и закончить позже</button>`:""}</div>`;
+    ${items.length>1&&!retHome&&!rs&&i>0?`<button class="link" onclick="stopEarly()">Сохранить разобранное сейчас, остальное позже</button>`:""}
+    <button class="link" onclick="cancelSort()">${rs?"Отменить переразбор":retHome?"Отменить":"Отменить разбор"}</button>
+    ${items.length>1?`<div class="mut" style="text-align:center;font-size:13px">Можно закрыть приложение: разбор продолжится с этого места</div>`:""}</div>`;
   }
   return `${msg?`<div class="note">${esc(msg)}</div>`:""}<div class="card">
   <label class="filebtn">${IC.doc}Загрузить PDF-выписку Kaspi<input type="file" accept="application/pdf" onchange="pickPdf(this)"></label>
@@ -554,6 +570,14 @@ function clr(it){["skip","k","sub","p","acc","link","grp"].forEach(f=>delete it[
 function back(){
   if(cur.s!=="top"){clr(items[i]);cur={s:"top"};render();return}
   if(i>0){i--;clr(items[i]);cur={s:"top"};render()}
+}
+function cancelSort(){
+  const wasRs=!!rs,wasHome=retHome;
+  if(!confirm(wasRs?"Отменить переразбор? Прошлый разбор останется как был.":wasHome?"Отменить операцию?":"Отменить разбор? Выбранные в нём категории не сохранятся."))return;
+  items=[];i=0;cur={s:"top"};rs=null;pre="";retHome=false;
+  msg=wasRs?"Переразбор отменён, прошлый разбор не изменился":wasHome?"":"Разбор отменён";
+  if(wasHome)tab="home";
+  render();top0();
 }
 function stopEarly(){if(!confirm(`Сохранить ${i} разобранных? Остальные можно разобрать потом, загрузив ту же выписку.`))return;items=items.slice(0,i);finish()}
 function rLine(t){const raw=t.raw||t.n,sgn=t.a<0?"-":"+";return `${sgn}${Math.round(Math.abs(t.a)*100)/100} ${/\([+\-−]\)\s*$/.test(raw)?raw:raw+" ("+sgn+")"}`}
@@ -592,7 +616,26 @@ function vReport(){
   ${x.wo?`<div class="sumrow"><span>Остальные группы: расход</span><b>${fmt(x.wo)} ₸</b></div>`:""}`).join("")}
   ${(()=>{let L=null;try{L=JSON.parse(localStorage.getItem("close2")||"null")}catch(e){}return L?`<button style="width:100%;margin-top:12px" onclick="go('home');panel('ck')">${IC.check} Сверить с выпиской: на карте ${money(L.v)}</button>`:""})()}
   <textarea id="rep" readonly style="height:220px;margin-top:12px;font-size:14px">${esc(R.text)}</textarea>
-  <button class="p" style="margin-top:10px" onclick="copyRep(this)">Скопировать текст</button></div>`;
+  <button class="p" style="margin-top:10px" onclick="copyRep(this)">Скопировать текст</button>
+  ${Array.isArray(R.ids)&&Array.isArray(R.src)?`<div class="sm"><button onclick="reSort()">Переразобрать</button><button onclick="delSort()" style="color:var(--red)">Удалить разбор</button></div>`:""}</div>`;
+}
+function getRep(){try{return JSON.parse(localStorage.getItem("rep2")||"null")}catch(e){return null}}
+function reSort(){
+  const R=getRep();if(!R||!R.src)return;
+  if(items.length&&i<items.length){alert("Сначала закончите или отмените текущий разбор");return}
+  items=R.src.map(x=>({...x}));i=0;cur={s:"top"};retHome=false;pre="";msg="";
+  rs={ids:R.ids,linked:R.linked||[]};
+  render();top0();
+}
+function delSort(){
+  const R=getRep();if(!R||!R.ids)return;
+  const n=R.ids.filter(id=>S.tx.some(t=>t.id===id)).length;
+  if(!confirm(`Удалить последний разбор? ${n} операций удалятся из приложения и из Google Таблицы. Выписку потом можно разобрать заново.`))return;
+  S.tx=S.tx.filter(t=>!R.ids.includes(t.id));R.ids.forEach(id=>q.push({action:"del",id}));
+  const back=R.linked||[];
+  if(back.length){S.tx.push(...back);q.push({action:"add",tx:back})}
+  try{localStorage.removeItem("rep2")}catch(e){}
+  persist();sync();msg=`Разбор удалён, операций: ${n}`;render();top0();
 }
 function hideRep(){try{localStorage.removeItem("rep2")}catch(e){}render()}
 async function copyRep(btn){
@@ -601,13 +644,27 @@ async function copyRep(btn){
   btn.textContent="Скопировано";setTimeout(()=>{btn.textContent="Скопировать текст"},1500);
 }
 function finish(){
-  const done=items.filter(t=>!t.skip);
-  if(!retHome&&done.length){try{localStorage.setItem("rep2",JSON.stringify(makeReport(done)))}catch(e){}}
+  const all=items,done=items.filter(t=>!t.skip),wasRs=!!rs;
   const links=done.filter(t=>t.link).map(t=>t.link);
+  const prevLinked=rs?(rs.linked||[]):[];
+  const linkedObjs=S.tx.filter(t=>links.includes(t.id)).concat(prevLinked.filter(t=>links.includes(t.id)));
   const ok=done.map(({skip,link,raw,grp,...t})=>({...t,id:uid()}));
+  if(rs){
+    /* переразбор: убрать старые записи разбора, вернуть ручные записи долгов, которые больше не связаны */
+    S.tx=S.tx.filter(t=>!rs.ids.includes(t.id));rs.ids.forEach(id=>q.push({action:"del",id}));
+    const back=prevLinked.filter(t=>!links.includes(t.id));
+    if(back.length){S.tx.push(...back);q.push({action:"add",tx:back})}
+  }
+  if(!retHome){
+    try{
+      if(done.length){const R=makeReport(done);R.ids=ok.map(t=>t.id);R.src=all.map(({d,a,n,raw})=>({d,a,n,raw}));R.linked=linkedObjs;localStorage.setItem("rep2",JSON.stringify(R))}
+      else if(rs)localStorage.removeItem("rep2");
+    }catch(e){}
+  }
   if(links.length){S.tx=S.tx.filter(t=>!links.includes(t.id));links.forEach(id=>q.push({action:"del",id}))}
+  rs=null;
   if(ok.length)addTx(ok);else{persist();sync()}
-  msg=(retHome?"Операция сохранена":`Сохранено операций: ${ok.length}`)+(pre?". "+pre:"");pre="";items=[];draft="";
+  msg=(retHome?"Операция сохранена":wasRs?`Разбор обновлён, операций: ${ok.length}`:`Сохранено операций: ${ok.length}`)+(pre?". "+pre:"");pre="";items=[];draft="";
   if(retHome){retHome=false;tab="home"}
   render();top0();
   if(tab==="sort"){const e=$("#rep");if(e)setTimeout(()=>e.closest(".card").scrollIntoView({behavior:"smooth"}),50)}
@@ -637,7 +694,7 @@ async function readPdf(file){
       const flush=()=>{if(g.length)lines.push(g.sort((a,b)=>a.x-b.x).map(r=>r.s).join(" ").replace(/\s+/g," ").trim());g=[]};
       its.forEach(r=>{if(gy===null||Math.abs(r.y-gy)>3){flush();gy=r.y}g.push(r)});flush();
     }
-    const re=/^(\d{2})\.(\d{2})\.(\d{2,4})\s+([+\-−–])\s*(\d[\d\s]*(?:[.,]\d{1,2})?)\s*(?:₸|KZT|T)?\s*(.*)$/;
+    const re=new RegExp("^(\\d{2})\\.(\\d{2})\\.(\\d{2,4})\\s+([+\\-−–])\\s*"+AMT+"\\s*(?:(?:₸|KZT|T)(?=\\s|$))?\\s*(.*)$");
     const out=[];
     lines.forEach(l=>{
       const m=l.match(re);if(!m)return;
@@ -679,11 +736,30 @@ function cmpRows(title,keys,fc,fp){
   return `<div><div class="sumrow" style="border:0;padding-bottom:0"><span>${esc(k)}</span><span><b>${fmt(c)}</b> <span class="mut">было ${fmt(p)}${d===null?"":` · <span class="${d>0?"neg":"pos"}">${d>0?"+":""}${d}%</span>`}</span></span></div><div class="hb"><i style="width:${Math.max(0,c)/mx*100}%"></i></div></div>`}).join("");
   return `<div class="card"><h3 style="margin-bottom:8px">${title}</h3>${rows||'<div class="empty">Пока нет данных</div>'}</div>`;
 }
-let anAll=false;
+let anAll=false,AF={m:"",g:"",acc:"",cat:""};
+const prevM=m=>{const[y,mo]=m.split("-").map(Number),d=new Date(y,mo-2,1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")};
+const mLabel=m=>{const s=new Date(m+"-15T12:00").toLocaleDateString("ru-RU",{month:"long",year:"numeric"}).replace(/\s*г\.?$/,"");return s.charAt(0).toUpperCase()+s.slice(1)};
+function setAF(k,v){AF[k]=v;if(k==="g")AF.cat="";render()}
+function resetAF(){AF={m:"",g:"",acc:"",cat:""};render()}
+function vFilt(c){
+  const months=[...new Set(S.tx.map(t=>String(t.d||"").slice(0,7)).concat(ym(0)))].filter(m=>/^\d{4}-\d{2}$/.test(m)).sort().reverse();
+  const cats=[...new Set((AF.g?CATS(AF.g):SET()).map(r=>r.c))];
+  const sel=(k,lab,list,allTxt,val)=>`<label class="f" style="margin:0"><span>${lab}</span><select onchange="setAF('${k}',this.value)">${allTxt?`<option value="">${allTxt}</option>`:""}${list.map(([v,l])=>`<option value="${esc(v)}" ${val===v?"selected":""}>${esc(l)}</option>`).join("")}</select></label>`;
+  const any=AF.m&&AF.m!==ym(0)||AF.g||AF.acc||AF.cat;
+  return `<div class="card"><h3>Фильтры</h3><div class="grid">
+  ${sel("m","Месяц",months.map(m=>[m,mLabel(m)]),"",c)}
+  ${sel("g","Группа",GROUPS().map(g=>[g,g]),"Все группы",AF.g)}
+  ${sel("acc","Счёт",ordered().map(a=>[a.n,a.n]),"Все счета",AF.acc)}
+  ${sel("cat","Категория",cats.map(x=>[x,x]),"Все категории",AF.cat)}</div>
+  ${any?`<button class="link" onclick="resetAF()">Сбросить фильтры</button>`:""}</div>`;
+}
 function vAn(){
-  const tx=S.tx.filter(t=>!t.k),c=ym(0),p=ym(-1),M=MAIN(),ml=M.toLowerCase();
-  const E=m=>tx.filter(t=>t.a<0&&t.d.startsWith(m)),I=m=>tx.filter(t=>t.a>0&&!isBack(t)&&t.d.startsWith(m));
-  const pe=m=>E(m).filter(isMain),pb=m=>tx.filter(t=>isBack(t)&&t.d.startsWith(m)),we=m=>E(m).filter(t=>t.acc&&!isMain(t));
+  const c=AF.m||ym(0),p=prevM(c),FG=AF.g||MAIN(),fl=FG.toLowerCase();
+  const fOk=t=>(!AF.acc||t.acc===AF.acc)&&(!AF.cat||t.sub===AF.cat)&&(!AF.g||grpOf(t)===AF.g);
+  const tx=S.tx.filter(t=>!t.k&&fOk(t));
+  const isF=t=>!!t.acc&&grpOf(t)===FG,isB=t=>t.a>0&&isF(t)&&!!t.sub&&t.sub!==INC;
+  const E=m=>tx.filter(t=>t.a<0&&t.d.startsWith(m)),I=m=>tx.filter(t=>t.a>0&&!isB(t)&&t.d.startsWith(m));
+  const pe=m=>E(m).filter(isF),pb=m=>tx.filter(t=>isB(t)&&t.d.startsWith(m)),we=m=>E(m).filter(t=>t.acc&&!isF(t));
   const real=m=>sum(pe(m))-sum(pb(m));
   const pc=real(c),pp=real(p),ic_=sum(I(c)),ip=sum(I(p)),bc=sum(pb(c));
   const dset=m=>[...new Set(S.tx.filter(t=>!["tr","snap","adj"].includes(t.k)&&t.acc&&t.d.startsWith(m)).map(t=>t.d))];
@@ -692,41 +768,44 @@ function vAn(){
   const D={};
   tx.forEach(t=>{
     const x=D[t.d]=D[t.d]||{o:0,b:0,w:0};
-    if(t.a<0&&isMain(t))x.o+=-t.a;
-    else if(isBack(t))x.b+=t.a;
+    if(t.a<0&&isF(t))x.o+=-t.a;
+    else if(isB(t))x.b+=t.a;
     else if(t.a<0&&t.acc)x.w+=-t.a;
   });
-  const val=x=>x?(x.o-x.b)+(anAll?x.w:0):0;
-  const allDays=[...new Set(S.tx.filter(t=>!["tr","snap","adj"].includes(t.k)&&t.acc).map(t=>t.d))].sort().reverse().slice(0,14);
-  const mx=Math.max(1,...allDays.map(d=>Math.max(0,val(D[d]))));
-  const peak=allDays.filter(d=>d.startsWith(c)).sort((a,b)=>val(D[b])-val(D[a]))[0];
-  const mname=new Date().toLocaleDateString("ru-RU",{month:"long"});
+  const all=anAll&&!AF.g;
+  const val=x=>x?(x.o-x.b)+(all?x.w:0):0;
+  const days=dset(c).sort().reverse();
+  const mx=Math.max(1,...days.map(d=>Math.max(0,val(D[d]))));
+  const peak=days.slice().sort((a,b)=>val(D[b])-val(D[a]))[0];
   const diff=pp?Math.round((pc-pp)/pp*100):null;
-  const mcats=CATS(M).map(r=>r.c);
+  const mcats=CATS(FG).map(r=>r.c);
   const cat=(m,k)=>sum(pe(m).filter(t=>(mcats.includes(t.sub)?t.sub:mcats[mcats.length-1])===k))-sum(pb(m).filter(t=>t.sub===k));
-  const others=[...new Set(GROUPS().concat(we(c).concat(we(p)).map(grpOf)))].filter(g=>g!==M);
+  const others=AF.g?[]:[...new Set(GROUPS().concat(we(c).concat(we(p)).map(grpOf)))].filter(g=>g!==FG);
   const gsum=(m,g)=>sum(we(m).filter(t=>grpOf(t)===g));
   const grpCard=g=>{const order=CATS(g).map(r=>r.c),key=t=>order.includes(t.sub)?t.sub:t.acc,L=m=>we(m).filter(t=>grpOf(t)===g);
-    const keys=[...new Set(order.concat(L(c).concat(L(p)).map(key)))];
+    const keys=[...new Set(order.concat(L(c).concat(L(p)).map(key)))].filter(k=>!AF.cat||k===AF.cat);
     return cmpRows(esc(g)+": куда",keys,k=>sum(L(c).filter(t=>key(t)===k)),k=>sum(L(p).filter(t=>key(t)===k)))};
-  return `<div class="hcard"><div class="lbl">Реальный расход · ${esc(M)} · ${mname}</div><div class="amt">${fmt(pc)} ₸</div>
+  const ftxt=[AF.acc&&"счёт "+AF.acc,AF.cat&&"категория "+AF.cat].filter(Boolean).join(" · ");
+  return `${vFilt(c)}
+  <div class="hcard"><div class="lbl">Реальный расход · ${esc(FG)} · ${esc(mLabel(c).toLowerCase())}</div><div class="amt">${fmt(pc)} ₸</div>
+  ${ftxt?`<div class="lbl">${esc(ftxt)}</div>`:""}
   <div class="lbl">потрачено ${fmt(sum(pe(c)))} ₸${bc?` · вернули друзья ${fmt(bc)} ₸`:""}</div>
-  <div class="lbl">в прошлом месяце ${fmt(pp)} ₸${diff===null?"":` · ${diff>0?"+":""}${diff}%`}</div>
+  <div class="lbl">${esc(mLabel(p).toLowerCase())}: ${fmt(pp)} ₸${diff===null?"":` · ${diff>0?"+":""}${diff}%`}</div>
   <div class="hrow"><div><div class="lbl">В среднем в день</div><b>${fmt(avg)} ₸</b></div><div><div class="lbl">Дней с данными</div><b>${dc}</b></div></div></div>
   <div class="card"><div class="ch"><h3>Расход по дням</h3></div>
-  <div class="seg" style="margin-top:4px"><button class="${anAll?"":"on"}" onclick="anAll=false;render()">${esc(M)}</button><button class="${anAll?"on":""}" onclick="anAll=true;render()">Все группы</button></div>
-  ${allDays.length?allDays.map(d=>{const x=D[d]||{o:0,b:0,w:0},v=val(x);
+  ${AF.g?"":`<div class="seg" style="margin-top:4px"><button class="${anAll?"":"on"}" onclick="anAll=false;render()">${esc(FG)}</button><button class="${anAll?"on":""}" onclick="anAll=true;render()">Все группы</button></div>`}
+  ${days.length?days.map(d=>{const x=D[d]||{o:0,b:0,w:0},v=val(x);
     return `<div><div class="sumrow" style="border:0;padding:8px 0 0"><span>${dlabel(d)}</span><b>${fmt(v)} ₸</b></div>
-    <div class="mut" style="font-size:13px">${esc(ml)} <span class="neg">−${fmt(x.o)}</span>${x.b?` · вернули <span class="pos">+${fmt(x.b)}</span>`:""}${anAll&&x.w?` · остальное −${fmt(x.w)}`:""}</div>
-    <div class="hb" style="margin:4px 0 6px"><i style="width:${Math.max(0,v)/mx*100}%"></i></div></div>`}).join(""):'<div class="empty">Пока нет данных</div>'}
-  <div class="mut" style="margin-top:6px">Последние 14 дней, за которые вы загружали выписку. Реальный расход = потрачено − вернули друзья.</div></div>
+    <div class="mut" style="font-size:13px">${esc(fl)} <span class="neg">−${fmt(x.o)}</span>${x.b?` · вернули <span class="pos">+${fmt(x.b)}</span>`:""}${all&&x.w?` · остальное −${fmt(x.w)}`:""}</div>
+    <div class="hb" style="margin:4px 0 6px"><i style="width:${Math.max(0,v)/mx*100}%"></i></div></div>`}).join(""):'<div class="empty">За этот месяц данных нет</div>'}
+  <div class="mut" style="margin-top:6px">Дни выбранного месяца, за которые вы загружали выписку. Реальный расход = потрачено − вернули друзья.</div></div>
   <div class="card">
-  <div class="sumrow"><span>Реальный расход · ${esc(M)}</span><b>${fmt(pc)} ₸</b></div>
+  <div class="sumrow"><span>Реальный расход · ${esc(FG)}</span><b>${fmt(pc)} ₸</b></div>
   ${others.map(g=>`<div class="sumrow"><span>${esc(g)}: расход</span><b>${fmt(gsum(c,g))} ₸</b></div>`).join("")}
   <div class="sumrow"><span>Доходы</span><span><b class="pos">${fmt(ic_)} ₸</b> <span class="mut">было ${fmt(ip)}</span></span></div>
-  <div class="sumrow"><span>В среднем в день, прошлый месяц</span><b>${fmt(avgp)} ₸</b></div>
+  <div class="sumrow"><span>В среднем в день, месяцем раньше</span><b>${fmt(avgp)} ₸</b></div>
   ${peak&&val(D[peak])>0?`<div class="sumrow"><span>Самый затратный день</span><b>${dlabel(peak)} · ${fmt(val(D[peak]))} ₸</b></div>`:""}</div>
-  ${cmpRows(esc(M)+": реальный расход",mcats,k=>cat(c,k),k=>cat(p,k))}
+  ${cmpRows(esc(FG)+": реальный расход",mcats.filter(k=>!AF.cat||k===AF.cat),k=>cat(c,k),k=>cat(p,k))}
   ${others.map(grpCard).join("")}`;
 }
 
