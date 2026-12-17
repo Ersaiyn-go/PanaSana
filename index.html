@@ -192,7 +192,7 @@ const money=n=>(Math.round(n)<0&&!(mask&&H())?"−":"")+fmt(n)+" ₸";
 const mm=n=>H()?"••••• ₸":money(n);
 const masked=f=>{mask=true;try{return f()}finally{mask=false}};
 function toggleHide(){hide=!hide;peeking=false;try{localStorage.setItem("hide2",hide?"1":"0")}catch(e){}render()}
-function peek(){if(!H())return;peeking=true;render();clearTimeout(peekT);peekT=setTimeout(()=>{peeking=false;if(calm())render();else setTimeout(()=>{if(calm())render()},3000)},4000)}
+function peek(){if(!H())return;peeking=true;render();clearTimeout(peekT);peekT=setTimeout(()=>{peeking=false;if(calm())render();else setTimeout(()=>{if(calm())render()},3000)},3000)}
 function setHopen(v){hopen=v;try{localStorage.setItem("hopen2",v?"1":"0")}catch(e){}if(v&&!hide){hide=true;try{localStorage.setItem("hide2","1")}catch(e){}}render()}
 const sg=n=>(n<0?"−":"+")+fmt(n)+" ₸";
 const cls=n=>n<0?"neg":"pos";
@@ -400,10 +400,30 @@ function vAccOne(){
   <div class="tile wide${a.n===MAINACC()?" hero":""}" onclick="peek()"><span class="tn">Остаток</span><span class="tb${b<0&&!H()?" neg":""}">${mm(b)}</span><span class="tm">начальный ${money(a.o)} · расход за месяц ${fmt(m)} ₸</span></div>
   <div class="card">${h||'<div class="empty">По этому счёту операций пока нет</div>'}</div>`;
 }
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t);return true}catch(e){}
+  const el=document.createElement("textarea");el.value=t;el.style.cssText="position:fixed;opacity:0;top:0";document.body.appendChild(el);el.focus();el.select();el.setSelectionRange(0,t.length);
+  let ok=false;try{ok=document.execCommand("copy")}catch(e){}el.remove();return ok;
+}
+function bizAccs(){
+  const M=MAIN(),mine=new Set(SET().filter(r=>r.g===M).map(r=>r.a)),biz=new Set(SET().filter(r=>r.g!==M).map(r=>r.a));
+  return ordered().filter(a=>biz.has(a.n)&&!mine.has(a.n));
+}
+async function copyBal(kind,btn){
+  const L=kind==="biz"?bizAccs():ordered();
+  if(!L.length){alert("Нет подходящих счетов");return}
+  const d=day.split("-").reverse().join(".");
+  let tot=0;
+  const rows=L.map(a=>{const v=balAt(a,day);tot+=v;return a.n+": "+money(v)});
+  const t=["Остатки на "+d+(kind==="biz"?" (бизнес)":"")].concat(rows,L.length>1?["Всего: "+money(tot)]:[]).join("\n");
+  const ok=await copyText(t),old=btn.textContent;
+  btn.textContent=ok?"Скопировано":"Не удалось";setTimeout(()=>{btn.textContent=old},1500);
+}
 function vEod(){
   const o=ordered(),tot=o.reduce((s,a)=>s+balAt(a,day),0);
   const snaps=S.tx.filter(t=>t.k==="snap"&&t.d===day);
-  return `<div class="card" onclick="peek()"><h3>Остатки на конец дня · ${dlabel(day).toLowerCase()}</h3><div class="mut">Считается по всем операциям до этого дня включительно. Дату меняйте выше.</div>
+  return `<div class="card"><h3>Остатки на конец дня · ${dlabel(day).toLowerCase()}</h3><div class="mut">Считается по всем операциям до этого дня включительно. Дату меняйте выше.</div>
+  <div class="grid" style="margin:10px 0 4px"><button onclick="copyBal('biz',this)">Копировать: бизнес</button><button onclick="copyBal('all',this)">Копировать: все</button></div>
   ${o.map(a=>{const v=balAt(a,day);return `<div class="row"><span>${esc(a.n)}</span><b class="${v<0&&!H()?"neg":""}">${mm(v)}</b></div>`}).join("")}
   <div class="row"><span class="mut">Всего</span><b>${mm(tot)}</b></div>
   ${snaps.map(t=>{const names=accsOf(t.acc),app=sumAt(names,day),d=t.a-app;
@@ -911,7 +931,7 @@ function vSet(){
   ${GROUPS().map(g=>`<div class="dh">${esc(g)}${g===MAIN()?" · главная":""}</div>${CATS(g).map(r=>`<div class="row"><span>${esc(r.c)}</span><span class="mut">счёт ${esc(r.a)}</span></div>`).join("")}`).join("")}</div>
   <div class="card"><h3>Суммы</h3>
   <label class="row" style="cursor:pointer;border:0"><span>Скрывать суммы при каждом открытии</span><input type="checkbox" style="width:24px;min-height:24px;margin:0" ${hopen?"checked":""} onchange="setHopen(this.checked)"></label>
-  <div class="mut">Глаз вверху скрывает суммы на всех вкладках. Нажмите на «Всего» или на остаток, чтобы увидеть сумму на 4 секунды.</div></div>
+  <div class="mut">Глаз вверху скрывает суммы на всех вкладках. Нажмите на «Всего» или на остаток, чтобы увидеть сумму на 3 секунды.</div></div>
   ${vRec()}
   ${vExp()}
   <div class="card"><h3>PIN-код</h3><div class="mut">${hasPin()?"PIN включён. Чтобы отключить, введите текущий PIN.":"Защита входа в приложение, 4 цифры"}</div>
@@ -1061,6 +1081,15 @@ async function offPin(){
   if(await hashPin(v,localStorage.getItem("pins2"))===localStorage.getItem("pin2")){localStorage.removeItem("pin2");localStorage.removeItem("pins2");render()}
   else $("#pst").textContent="Неверный PIN";
 }
+
+/* нажатие на скрытую сумму (•••••) в любом месте показывает её на 3 секунды */
+document.addEventListener("click",e=>{
+  if(!H())return;
+  let el=e.target;
+  while(el&&el!==document.body&&!Array.from(el.childNodes).some(n=>n.nodeType===3&&n.nodeValue.includes("•••••")))el=el.parentElement;
+  if(!el||el===document.body||!el.closest("#app"))return;
+  e.preventDefault();e.stopPropagation();peek();
+},true);
 
 /* ---------- запуск ---------- */
 load();
