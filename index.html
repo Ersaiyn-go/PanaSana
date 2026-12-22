@@ -802,7 +802,7 @@ function cmpRows(title,keys,fc,fp){
   return `<div><div class="sumrow" style="border:0;padding-bottom:0"><span>${esc(k)}</span><span><b>${fmt(c)}</b> <span class="mut">было ${fmt(p)}${d===null?"":` · <span class="${d>0?"neg":"pos"}">${d>0?"+":""}${d}%</span>`}</span></span></div><div class="hb"><i style="width:${Math.max(0,c)/mx*100}%"></i></div></div>`}).join("");
   return `<div class="card"><h3 style="margin-bottom:8px">${title}</h3>${rows||'<div class="empty">Пока нет данных</div>'}</div>`;
 }
-let anAll=false,AF={m:"",g:"",acc:"",cat:""};
+let anDay="",anAll=false,AF={m:"",g:"",acc:"",cat:""};
 const prevM=m=>{const[y,mo]=m.split("-").map(Number),d=new Date(y,mo-2,1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")};
 const mLabel=m=>{const s=new Date(m+"-15T12:00").toLocaleDateString("ru-RU",{month:"long",year:"numeric"}).replace(/\s*г\.?$/,"");return s.charAt(0).toUpperCase()+s.slice(1)};
 function setAF(k,v){AF[k]=v;if(k==="g")AF.cat="";render()}
@@ -819,6 +819,7 @@ function vFilt(c){
   ${sel("cat","Категория",cats.map(x=>[x,x]),"Все категории",AF.cat)}</div>
   ${any?`<button class="link" onclick="resetAF()">Сбросить фильтры</button>`:""}</div>`;
 }
+function togDay(d){anDay=anDay===d?"":d;render()}
 function vAn(){
   const c=AF.m||ym(0),p=prevM(c),FG=AF.g||MAIN(),fl=FG.toLowerCase();
   const fOk=t=>(!AF.acc||t.acc===AF.acc)&&(!AF.cat||t.sub===AF.cat)&&(!AF.g||grpOf(t)===AF.g);
@@ -851,6 +852,16 @@ function vAn(){
   const grpCard=g=>{const order=CATS(g).map(r=>r.c),key=t=>order.includes(t.sub)?t.sub:t.acc,L=m=>we(m).filter(t=>grpOf(t)===g);
     const keys=[...new Set(order.concat(L(c).concat(L(p)).map(key)))].filter(k=>!AF.cat||k===AF.cat);
     return cmpRows(esc(g)+": куда",keys,k=>sum(L(c).filter(t=>key(t)===k)),k=>sum(L(p).filter(t=>key(t)===k)))};
+  const det=d=>{
+    const L=tx.filter(t=>t.d===d&&((t.a<0&&t.acc&&(isF(t)||all))||isB(t)));
+    if(!L.length)return '<div class="empty">Операций нет</div>';
+    const K={};L.forEach(t=>{const k=t.sub||t.acc||"Без категории";K[k]=(K[k]||0)-t.a});
+    const R=Object.entries(K).filter(e=>Math.round(e[1])!==0).sort((a,b)=>b[1]-a[1]);
+    return `<div class="note" style="margin:2px 0 12px"><b>Куда ушло</b>
+    ${R.map(e=>`<div class="sumrow" style="padding:6px 0"><span>${esc(e[0])}</span><b>${fmt(e[1])} ₸</b></div>`).join("")}
+    <b style="display:block;margin-top:12px">Операции · ${L.length}</b>
+    ${L.slice().sort((a,b)=>a.a-b.a).map(txRow).join("")}</div>`;
+  };
   const ftxt=[AF.acc&&"счёт "+AF.acc,AF.cat&&"категория "+AF.cat].filter(Boolean).join(" · ");
   return `${vFilt(c)}
   <div class="hcard"><div class="lbl">Реальный расход · ${esc(FG)} · ${esc(mLabel(c).toLowerCase())}</div><div class="amt">${fmt(pc)} ₸</div>
@@ -861,10 +872,11 @@ function vAn(){
   <div class="card"><div class="ch"><h3>Расход по дням</h3></div>
   ${AF.g?"":`<div class="seg" style="margin-top:4px"><button class="${anAll?"":"on"}" onclick="anAll=false;render()">${esc(FG)}</button><button class="${anAll?"on":""}" onclick="anAll=true;render()">Все группы</button></div>`}
   ${days.length?days.map(d=>{const x=D[d]||{o:0,b:0,w:0},v=val(x);
-    return `<div><div class="sumrow" style="border:0;padding:8px 0 0"><span>${dlabel(d)}</span><b>${fmt(v)} ₸</b></div>
+    const open=anDay===d;
+    return `<div><div onclick="togDay('${d}')" style="cursor:pointer"><div class="sumrow" style="border:0;padding:8px 0 0"><span>${dlabel(d)} <span class="mut">${open?"▾":"▸"}</span></span><b>${fmt(v)} ₸</b></div>
     <div class="mut" style="font-size:13px">${esc(fl)} <span class="neg">−${fmt(x.o)}</span>${x.b?` · вернули <span class="pos">+${fmt(x.b)}</span>`:""}${all&&x.w?` · остальное −${fmt(x.w)}`:""}</div>
-    <div class="hb" style="margin:4px 0 6px"><i style="width:${Math.max(0,v)/mx*100}%"></i></div></div>`}).join(""):'<div class="empty">За этот месяц данных нет</div>'}
-  <div class="mut" style="margin-top:6px">Дни выбранного месяца, за которые вы загружали выписку. Реальный расход = потрачено − вернули друзья.</div></div>
+    <div class="hb" style="margin:4px 0 6px"><i style="width:${Math.max(0,v)/mx*100}%"></i></div></div>${open?det(d):""}</div>`}).join(""):'<div class="empty">За этот месяц данных нет</div>'}
+  <div class="mut" style="margin-top:6px">Нажмите на день, чтобы увидеть, куда ушли деньги и какие были операции. Дни выбранного месяца, за которые вы загружали выписку. Реальный расход = потрачено − вернули друзья.</div></div>
   <div class="card">
   <div class="sumrow"><span>Реальный расход · ${esc(FG)}</span><b>${fmt(pc)} ₸</b></div>
   ${others.map(g=>`<div class="sumrow"><span>${esc(g)}: расход</span><b>${fmt(gsum(c,g))} ₸</b></div>`).join("")}
