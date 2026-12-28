@@ -434,13 +434,13 @@ function vSnaps(){
   const L=S.tx.filter(t=>t.k==="snap").sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
   if(!L.length)return "";
   const mine=new Set(SET().filter(r=>r.g===MAIN()).map(r=>r.a));
-  const pers=t=>accsOf(t.acc).every(n=>mine.has(n));
-  const row=t=>{const names=accsOf(t.acc),d=t.a-sumAt(names,t.d);
-    return `<div class="row" style="cursor:pointer" onclick="day='${esc(t.d)}';render();window.scrollTo(0,0)"><div class="rl"><div class="rn">${t.d.split("-").reverse().join(".")} · ${esc(names.join(" + "))}</div><div class="mut">${Math.round(d)===0?"совпадало с приложением":"разница с приложением "+sg(d)}</div></div><div class="rr"><b>${mm(t.a)}</b></div></div>`};
-  const sec=(title,A)=>A.length?`<div class="dh">${title}</div>${A.slice(0,30).map(row).join("")}`:"";
+  const row=t=>{
+    const names=accsOf(t.acc),pn=names.filter(n=>mine.has(n)),bn=names.filter(n=>!mine.has(n)),d=t.a-sumAt(names,t.d);
+    const parts=[pn.length?`Личное <b>${mm(sumAt(pn,t.d))}</b>`:"",bn.length?`Бизнес <b>${mm(sumAt(bn,t.d))}</b>`:""].filter(Boolean).join(" · ");
+    return `<div class="row" style="cursor:pointer" onclick="day='${esc(t.d)}';render();window.scrollTo(0,0)"><div class="rl"><div class="rn">${t.d.split("-").reverse().join(".")}</div><div style="font-size:14px;margin-top:2px">${parts}</div><div class="mut">${Math.round(d)===0?"совпадало с приложением":"разница с приложением "+sg(d)}</div></div><div class="rr"><div style="text-align:right"><div class="mut" style="font-size:12px">в банке</div><b>${mm(t.a)}</b></div></div></div>`};
   return `<details class="card" ${snapOpen?"open":""} ontoggle="snapOpen=this.open"><summary>Сохранённые остатки (${L.length})</summary>
-  <div class="mut" style="margin-top:6px">Остатки в банке, которые вы сохраняли в «Сверке». Нажмите на строку, чтобы открыть этот день.</div>
-  ${sec("Личное",L.filter(pers))}${sec("Бизнес",L.filter(t=>!pers(t)))}</details>`;
+  <div class="mut" style="margin-top:6px">Остаток в банке на день сверки и как он делится на личное и бизнес по приложению. Нажмите на строку, чтобы открыть этот день.</div>
+  ${L.slice(0,60).map(row).join("")}${L.length>60?'<div class="mut" style="margin-top:8px">Показаны последние 60</div>':""}</details>`;
 }
 /* ---------- Сверка с банком ---------- */
 let ck=null;
