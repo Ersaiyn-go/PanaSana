@@ -429,12 +429,18 @@ function vEod(){
   ${snaps.map(t=>{const names=accsOf(t.acc),app=sumAt(names,day),d=t.a-app;
     return `<div class="note" style="margin:10px 0 0"><b>Сверка: ${esc(names.join(" + "))}</b><br>в банке ${mm(t.a)} · в приложении ${mm(app)}<br>${Math.round(d)===0?'<span class="pos">совпадает</span>':`<span class="neg">разница ${sg(d)}</span>`}<button class="x" style="float:right;margin-top:-30px" onclick="del('${esc(t.id)}')" aria-label="Удалить сверку">${IC.x}</button></div>`}).join("")}</div>${vSnaps()}`;
 }
+let snapOpen=false;
 function vSnaps(){
-  const L=S.tx.filter(t=>t.k==="snap").sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0).slice(0,40);
+  const L=S.tx.filter(t=>t.k==="snap").sort((x,y)=>x.d<y.d?1:x.d>y.d?-1:0);
   if(!L.length)return "";
-  return `<div class="card"><h3>Сохранённые остатки (сверки)</h3><div class="mut">Остатки в банке, которые вы сохраняли в «Сверке». Нажмите, чтобы открыть этот день.</div>
-  ${L.map(t=>{const names=accsOf(t.acc),d=t.a-sumAt(names,t.d);
-    return `<div class="row" style="cursor:pointer" onclick="day='${esc(t.d)}';render();window.scrollTo(0,0)"><div class="rl"><div class="rn">${t.d.split("-").reverse().join(".")} · ${esc(names.join(" + "))}</div><div class="mut">${Math.round(d)===0?"совпадало с приложением":"разница с приложением "+sg(d)}</div></div><div class="rr"><b>${mm(t.a)}</b></div></div>`}).join("")}</div>`;
+  const mine=new Set(SET().filter(r=>r.g===MAIN()).map(r=>r.a));
+  const pers=t=>accsOf(t.acc).every(n=>mine.has(n));
+  const row=t=>{const names=accsOf(t.acc),d=t.a-sumAt(names,t.d);
+    return `<div class="row" style="cursor:pointer" onclick="day='${esc(t.d)}';render();window.scrollTo(0,0)"><div class="rl"><div class="rn">${t.d.split("-").reverse().join(".")} · ${esc(names.join(" + "))}</div><div class="mut">${Math.round(d)===0?"совпадало с приложением":"разница с приложением "+sg(d)}</div></div><div class="rr"><b>${mm(t.a)}</b></div></div>`};
+  const sec=(title,A)=>A.length?`<div class="dh">${title}</div>${A.slice(0,30).map(row).join("")}`:"";
+  return `<details class="card" ${snapOpen?"open":""} ontoggle="snapOpen=this.open"><summary>Сохранённые остатки (${L.length})</summary>
+  <div class="mut" style="margin-top:6px">Остатки в банке, которые вы сохраняли в «Сверке». Нажмите на строку, чтобы открыть этот день.</div>
+  ${sec("Личное",L.filter(pers))}${sec("Бизнес",L.filter(t=>!pers(t)))}</details>`;
 }
 /* ---------- Сверка с банком ---------- */
 let ck=null;
