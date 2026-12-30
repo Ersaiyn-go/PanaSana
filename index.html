@@ -149,12 +149,16 @@ details[open]>summary::after{transform:rotate(-135deg);margin-bottom:-4px}
 #toast>div{display:flex;align-items:center;gap:14px;background:#1f2a24;color:#fff;border-radius:14px;padding:6px 8px 6px 16px;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 #toast button{background:none;border:0;color:#9be3b4;font-weight:700;min-height:40px;padding:0 10px}
 .mini{min-height:36px;min-width:36px;font-size:16px}
+#modal:empty{display:none}
+.mback{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:70;display:flex;align-items:flex-end;justify-content:center}
+.msheet{background:var(--card);border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));width:100%;max-width:560px;max-height:92vh;overflow:auto}
 </style>
 </head>
 <body>
 <header id="hd"></header>
 <div id="sc"><main id="app"></main></div>
 <div id="toast"></div>
+<div id="modal"></div>
 <nav id="nav"></nav>
 <div id="lock"></div>
 <script>
@@ -215,6 +219,7 @@ const IC={
   set:ic('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
   doc:ic('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
   plus:ic('<path d="M12 5v14M5 12h14"/>'),
+  edit:ic('<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',20),
   eye:ic('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',20),
   eyeoff:ic('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',20),
   swap:ic('<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>'),
@@ -338,7 +343,37 @@ function meta(t){
   if(t.k==="repay")return "Қарыз · вернули"+(t.acc?" · "+t.acc:" · вручную");
   return [t.acc,t.sub].filter(Boolean).join(" · ");
 }
-function txRow(t){return `<div class="row"><div class="rl"><div class="rn">${esc(t.p||t.n)}</div><div class="mut">${esc(meta(t))}</div></div><div class="rr"><b class="${cls(t.a)}">${sg(t.a)}</b><button class="x" onclick="del('${esc(t.id)}')" aria-label="Удалить операцию">${IC.x}</button></div></div>`}
+function txRow(t){return `<div class="row"><div class="rl"><div class="rn">${esc(t.p||t.n)}</div><div class="mut">${esc(meta(t))}</div></div><div class="rr"><b class="${cls(t.a)}">${sg(t.a)}</b>${t.k?"":`<button class="x" onclick="edOpen('${esc(t.id)}')" aria-label="Изменить операцию">${IC.edit}</button>`}<button class="x" onclick="del('${esc(t.id)}')" aria-label="Удалить операцию">${IC.x}</button></div></div>`}
+/* ---------- правка одной операции ---------- */
+let edId=null;
+function edOpen(id){
+  const t=S.tx.find(x=>x.id===id);if(!t||t.k)return;edId=id;
+  const rows=SET();let cur="";
+  if(t.sub===INC&&CORE_().includes(t.acc))cur="i"+t.acc;
+  else{const x=rows.findIndex(r=>r.c===t.sub&&r.a===t.acc);if(x>=0)cur="r"+x}
+  const opts=(cur?"":`<option value="keep" selected>${esc(t.sub||"—")} · ${esc(t.acc||"—")} (как сейчас)</option>`)
+    +rows.map((r,x)=>`<option value="r${x}" ${cur==="r"+x?"selected":""}>${esc(r.g)} · ${esc(r.c)} (${esc(r.a)})</option>`).join("")
+    +CORE_().map(a=>`<option value="i${esc(a)}" ${cur==="i"+a?"selected":""}>Доход · ${esc(a)}</option>`).join("");
+  $("#modal").innerHTML=`<div class="mback" onclick="if(event.target===this)edClose()"><div class="msheet"><h3>Изменить операцию</h3>
+  <label class="f"><span>Название</span><input id="en" value="${esc(t.p||t.n)}"></label>
+  <div class="grid" style="margin-top:0"><label class="f"><span>Сумма, ₸</span><input id="ea" type="number" inputmode="decimal" value="${Math.round(Math.abs(t.a)*100)/100}"></label>
+  <label class="f"><span>Тип</span><select id="ek"><option value="-1" ${t.a<0?"selected":""}>Расход</option><option value="1" ${t.a>=0?"selected":""}>Доход / возврат</option></select></label></div>
+  <label class="f"><span>Категория · счёт</span><select id="ec">${opts}</select></label>
+  <label class="f"><span>Дата</span><input id="ed" type="date" value="${esc(t.d)}"></label>
+  <div class="grid"><button onclick="edClose()">Отмена</button><button class="p" onclick="edSave()">Сохранить</button></div></div></div>`;
+}
+function edClose(){edId=null;$("#modal").innerHTML=""}
+function edSave(){
+  const t=S.tx.find(x=>x.id===edId);if(!t){edClose();return}
+  const a=Math.abs(num($("#ea").value));if(!a){alert("Впишите сумму");return}
+  const v=$("#ec").value;let acc=t.acc,sub=t.sub;
+  if(v[0]==="r"){const r=SET()[Number(v.slice(1))];if(r){acc=r.a;sub=r.c}}else if(v[0]==="i"){acc=v.slice(1);sub=INC}
+  const nm=$("#en").value.trim()||t.p||t.n,nt={...t,d:$("#ed").value||t.d,a:a*Number($("#ek").value),acc,sub};
+  if(t.p)nt.p=nm;else nt.n=nm;
+  S.tx=S.tx.map(x=>x.id===t.id?nt:x);
+  q.push({action:"del",id:t.id});op({action:"add",tx:[clean(nt)]});
+  edClose();render();
+}
 function dlabel(d){
   if(d===today())return "Сегодня";
   const y=new Date();y.setDate(y.getDate()-1);if(d===iso(y))return "Вчера";
