@@ -410,12 +410,12 @@ function bizAccs(){
   return ordered().filter(a=>biz.has(a.n)&&!mine.has(a.n));
 }
 async function copyBal(kind,btn){
-  const L=kind==="biz"?bizAccs():ordered();
+  const L=kind==="biz"?bizAccs().filter(a=>!/^штраф/i.test(a.n)):ordered();
   if(!L.length){alert("Нет подходящих счетов");return}
   const d=day.split("-").reverse().join(".");
   let tot=0;
-  const rows=L.map(a=>{const v=balAt(a,day);tot+=v;return a.n+": "+money(v)});
-  const t=["Остатки на "+d+(kind==="biz"?" (бизнес)":"")].concat(rows,L.length>1?["Всего: "+money(tot)]:[]).join("\n");
+  const rows=L.map(a=>{const v=balAt(a,day);tot+=v;return kind==="biz"?a.n+": *"+money(v)+"*":a.n+": "+money(v)});
+  const t=(kind==="biz"?rows:["Остатки на "+d].concat(rows,L.length>1?["Всего: "+money(tot)]:[])).join("\n");
   const ok=await copyText(t),old=btn.textContent;
   btn.textContent=ok?"Скопировано":"Не удалось";setTimeout(()=>{btn.textContent=old},1500);
 }
