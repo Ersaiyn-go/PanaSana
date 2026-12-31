@@ -653,7 +653,7 @@ function vSort(){
   <label class="f"><span>Дата выписки (если в строках нет даты)</span><input type="date" id="dt" value="${day}"></label>
   <label class="f"><span>Операции, каждая с новой строки</span><textarea id="t" placeholder="-6000 Лаура У.&#10;+25000 Айгерим К.">${esc(draft)}</textarea></label></details>
   <button class="p" style="margin-top:12px" onclick="start()">Начать разбор</button></div>
-  <div class="mut" style="padding:0 4px 12px">Уже сохранённые операции пропускаются сами, поэтому одну выписку можно загружать повторно.</div>${vReport()}`;
+  <div class="mut" style="padding:0 4px 12px">Уже сохранённые операции пропускаются сами, поэтому одну выписку можно загружать повторно.</div>${vReport()}${vDayRep()}`;
 }
 function start(fromPdf){
   const te=$("#t"),de=$("#dt");
@@ -752,6 +752,27 @@ function delSort(){
   persist();sync();msg=`Разбор удалён, операций: ${n}`;render();top0();
 }
 function hideRep(){try{localStorage.removeItem("rep2")}catch(e){}render()}
+/* текст разбора за любой день, собранный из сохранённых операций */
+let drDay="",drOpen=false;
+function dayRepText(d){
+  const L=S.tx.filter(t=>t.d===d&&real_(t)&&!String(t.id).startsWith("rec-"));
+  const hasAuto=S.tx.some(t=>t.d===d&&String(t.id).startsWith("rec-"));
+  if(!L.length&&!hasAuto)return "";
+  return makeReport(L.length?L:[{d,k:"x",a:0,n:""}]).text;
+}
+function vDayRep(){
+  if(!drDay)drDay=today();
+  const txt=dayRepText(drDay);
+  return `<details class="card" ${drOpen?"open":""} ontoggle="drOpen=this.open"><summary>Текст разбора за любой день</summary>
+  <div class="mut" style="margin-top:6px">Собирается из сохранённых операций: то, что вы отправляете финансисту. Выберите день и скопируйте.</div>
+  <input id="drd" type="date" value="${esc(drDay)}" onchange="drDay=this.value||today();render()" style="margin-top:10px" aria-label="День">
+  <textarea id="drt" readonly style="height:200px;margin-top:10px;font-size:14px">${esc(txt||"За этот день операций нет")}</textarea>
+  <button class="p" style="margin-top:10px" ${txt?"":"disabled"} onclick="copyDayRep(this)">Скопировать текст</button></details>`;
+}
+async function copyDayRep(btn){
+  const t=dayRepText(drDay);if(!t)return;
+  const ok=await copyText(t);btn.textContent=ok?"Скопировано":"Не удалось";setTimeout(()=>{btn.textContent="Скопировать текст"},1500);
+}
 async function copyRep(btn){
   const t=$("#rep").value;
   try{await navigator.clipboard.writeText(t)}catch(e){const el=$("#rep");el.removeAttribute("readonly");el.select();document.execCommand("copy");el.setAttribute("readonly","")}
